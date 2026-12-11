@@ -333,3 +333,149 @@ fn scalar_mul_shares() {
         assert_eq!(open_cell(&scaled, i, j, &parties), *secret * &scalar);
     }
 }
+
+// --- Operator forms ----------------------------------------------------------------------------
+//
+// Each binary operator is implemented once, on two references, and every other form delegates to
+// it. These tests check the reference form entry by entry, then check that the other forms and
+// the compound assignment give the same matrix.
+
+use proptest::prelude::*;
+
+/// A `rows x columns` `Mersenne61` matrix.
+fn arbitrary_matrix(rows: usize, columns: usize) -> impl Strategy<Value = Matrix<Mersenne61>> {
+    prop::collection::vec(common::field_element::<Mersenne61>(), rows * columns)
+        .prop_map(move |elements| Matrix::from_vec(rows, columns, elements).unwrap())
+}
+
+/// A matrix with 1 to 3 rows and 1 to 3 columns.
+fn any_shape_matrix() -> impl Strategy<Value = Matrix<Mersenne61>> {
+    (1usize..4, 1usize..4).prop_flat_map(|(rows, columns)| arbitrary_matrix(rows, columns))
+}
+
+/// Two matrices of the same shape, with 1 to 3 rows and 1 to 3 columns.
+fn same_shape_pair() -> impl Strategy<Value = (Matrix<Mersenne61>, Matrix<Mersenne61>)> {
+    (1usize..4, 1usize..4).prop_flat_map(|(rows, columns)| {
+        (
+            arbitrary_matrix(rows, columns),
+            arbitrary_matrix(rows, columns),
+        )
+    })
+}
+
+/// An `r x k` and a `k x c` matrix, so that they can be multiplied, with `r`, `k` and `c` from 1
+/// to 3.
+fn product_pair() -> impl Strategy<Value = (Matrix<Mersenne61>, Matrix<Mersenne61>)> {
+    (1usize..4, 1usize..4, 1usize..4).prop_flat_map(|(rows, inner, columns)| {
+        (
+            arbitrary_matrix(rows, inner),
+            arbitrary_matrix(inner, columns),
+        )
+    })
+}
+
+proptest! {
+    /// Checks that `&a + &b` adds entry by entry, and that `a + b`, `a + &b`, `&a + b` and
+    /// `a += &b` give the same matrix.
+    #[test]
+    fn add_forms_agree((a, b) in same_shape_pair()) {
+        let expected = (&a + &b).unwrap();
+        for i in 0..a.rows {
+            for j in 0..a.columns {
+                let entry = *a.get(i, j).unwrap() + b.get(i, j).unwrap();
+                prop_assert_eq!(expected.get(i, j), Some(&entry));
+            }
+        }
+
+        prop_assert_eq!((a.clone() + b.clone()).unwrap(), expected.clone());
+        prop_assert_eq!((a.clone() + &b).unwrap(), expected.clone());
+        prop_assert_eq!((&a + b.clone()).unwrap(), expected.clone());
+        let mut assigned = a;
+        assigned += &b;
+        prop_assert_eq!(assigned, expected);
+    }
+
+    /// Checks that `&a - &b` subtracts entry by entry, and that `a - b`, `a - &b`, `&a - b` and
+    /// `a -= &b` give the same matrix.
+    #[test]
+    fn sub_forms_agree((a, b) in same_shape_pair()) {
+        let expected = (&a - &b).unwrap();
+        for i in 0..a.rows {
+            for j in 0..a.columns {
+                let entry = *a.get(i, j).unwrap() - b.get(i, j).unwrap();
+                prop_assert_eq!(expected.get(i, j), Some(&entry));
+            }
+        }
+
+        prop_assert_eq!((a.clone() - b.clone()).unwrap(), expected.clone());
+        prop_assert_eq!((a.clone() - &b).unwrap(), expected.clone());
+        prop_assert_eq!((&a - b.clone()).unwrap(), expected.clone());
+        let mut assigned = a;
+        assigned -= &b;
+        prop_assert_eq!(assigned, expected);
+    }
+
+    /// Checks that entry `(i, j)` of `&a * &b` is the sum of `a(i, k) · b(k, j)` over `k`, and
+    /// that `a * b`, `a * &b` and `&a * b` give the same matrix.
+    #[test]
+    fn mul_forms_agree((a, b) in product_pair()) {
+        let expected = (&a * &b).unwrap();
+        prop_assert_eq!((expected.rows, expected.columns), (a.rows, b.columns));
+        for i in 0..a.rows {
+            for j in 0..b.columns {
+                let mut entry = Mersenne61::ZERO;
+                for k in 0..a.columns {
+                    entry = entry + &(*a.get(i, k).unwrap() * b.get(k, j).unwrap());
+                }
+                prop_assert_eq!(expected.get(i, j), Some(&entry));
+            }
+        }
+
+        prop_assert_eq!((a.clone() * b.clone()).unwrap(), expected.clone());
+        prop_assert_eq!((a.clone() * &b).unwrap(), expected.clone());
+        prop_assert_eq!((&a * b).unwrap(), expected);
+    }
+
+    /// Checks that `&a * &c` multiplies every entry by the scalar `c`, and that `a * &c` and
+    /// `a *= &c` give the same matrix.
+    #[test]
+    fn scalar_mul_forms_agree(a in any_shape_matrix(), c in common::field_element::<Mersenne61>()) {
+        let expected = &a * &c;
+        for i in 0..a.rows {
+            for j in 0..a.columns {
+                let entry = *a.get(i, j).unwrap() * &c;
+                prop_assert_eq!(expected.get(i, j), Some(&entry));
+            }
+        }
+
+        prop_assert_eq!(a.clone() * &c, expected.clone());
+        let mut assigned = a;
+        assigned *= &c;
+        prop_assert_eq!(assigned, expected);
+    }
+}
+
+/// Checks that all four forms of `+` and `-` return `NotCompatible` for a 2 x 3 and a 3 x 2
+/// matrix, and that all four forms of `*` return it for two 2 x 3 matrices.
+#[test]
+fn every_form_rejects_incompatible_dimensions() {
+    let a: Matrix<Mersenne61> = Matrix::zero(2, 3).unwrap();
+    let b: Matrix<Mersenne61> = Matrix::zero(3, 2).unwrap();
+    let results = [
+        &a + &b,
+        a.clone() + &b,
+        a.clone() + b.clone(),
+        &a + b.clone(),
+        &a - &b,
+        a.clone() - &b,
+        a.clone() - b.clone(),
+        &a - b.clone(),
+        &a * &a,
+        a.clone() * &a,
+        a.clone() * a.clone(),
+        &a * a.clone(),
+    ];
+    for result in results {
+        assert!(matches!(result, Err(MatrixError::NotCompatible)));
+    }
+}

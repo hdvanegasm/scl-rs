@@ -9,6 +9,9 @@ pub mod zk;
 
 pub mod passive_shamir;
 
+/// Oblivious transfer (OT) protocols.
+pub mod ot;
+
 use crate::{
     net::{ForkNetwork, Network},
     protocol::concurrent::BoxedProtocol,

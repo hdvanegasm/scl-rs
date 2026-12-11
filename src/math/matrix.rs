@@ -3,7 +3,7 @@ use crate::ss::LinearShare;
 use super::{ring::Ring, vector::Vector};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
-use std::ops::{Add, AddAssign, Mul, Neg, Sub, SubAssign};
+use std::ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 use thiserror::Error;
 
 /// Errors that may occurs when creating and operating with matrices.
@@ -357,17 +357,52 @@ where
     }
 }
 
-impl<T> Add<&Self> for Matrix<T>
+impl<T> Add<&Matrix<T>> for &Matrix<T>
+where
+    T: for<'a> Add<&'a T, Output = T> + Clone,
+{
+    type Output = Result<Matrix<T>>;
+
+    fn add(self, rhs: &Matrix<T>) -> Self::Output {
+        if !self.is_compatible_with(rhs) {
+            return Err(Error::NotCompatible);
+        }
+        let mut output = self.clone();
+        output += rhs;
+        Ok(output)
+    }
+}
+
+impl<T> Add<&Matrix<T>> for Matrix<T>
 where
     T: for<'a> Add<&'a T, Output = T> + Clone,
 {
     type Output = Result<Self>;
-    fn add(mut self, rhs: &Self) -> Self::Output {
-        if !self.is_compatible_with(rhs) {
-            return Err(Error::NotCompatible);
-        }
-        self += rhs;
-        Ok(self)
+
+    fn add(self, rhs: &Matrix<T>) -> Self::Output {
+        &self + rhs
+    }
+}
+
+impl<T> Add<Matrix<T>> for Matrix<T>
+where
+    T: for<'a> Add<&'a T, Output = T> + Clone,
+{
+    type Output = Result<Self>;
+
+    fn add(self, rhs: Matrix<T>) -> Self::Output {
+        &self + &rhs
+    }
+}
+
+impl<T> Add<Matrix<T>> for &Matrix<T>
+where
+    T: for<'a> Add<&'a T, Output = T> + Clone,
+{
+    type Output = Result<Matrix<T>>;
+
+    fn add(self, rhs: Matrix<T>) -> Self::Output {
+        self + &rhs
     }
 }
 
@@ -382,18 +417,52 @@ where
     }
 }
 
-impl<T> Sub<&Self> for Matrix<T>
+impl<T> Sub<&Matrix<T>> for &Matrix<T>
+where
+    T: for<'a> Sub<&'a T, Output = T> + Clone,
+{
+    type Output = Result<Matrix<T>>;
+
+    fn sub(self, rhs: &Matrix<T>) -> Self::Output {
+        if !self.is_compatible_with(rhs) {
+            return Err(Error::NotCompatible);
+        }
+        let mut output = self.clone();
+        output -= rhs;
+        Ok(output)
+    }
+}
+
+impl<T> Sub<&Matrix<T>> for Matrix<T>
 where
     T: for<'a> Sub<&'a T, Output = T> + Clone,
 {
     type Output = Result<Self>;
 
-    fn sub(mut self, rhs: &Self) -> Self::Output {
-        if !self.is_compatible_with(rhs) {
-            return Err(Error::NotCompatible);
-        }
-        self -= rhs;
-        Ok(self)
+    fn sub(self, rhs: &Matrix<T>) -> Self::Output {
+        &self - rhs
+    }
+}
+
+impl<T> Sub<Matrix<T>> for Matrix<T>
+where
+    T: for<'a> Sub<&'a T, Output = T> + Clone,
+{
+    type Output = Result<Self>;
+
+    fn sub(self, rhs: Matrix<T>) -> Self::Output {
+        &self - &rhs
+    }
+}
+
+impl<T> Sub<Matrix<T>> for &Matrix<T>
+where
+    T: for<'a> Sub<&'a T, Output = T> + Clone,
+{
+    type Output = Result<Matrix<T>>;
+
+    fn sub(self, rhs: Matrix<T>) -> Self::Output {
+        self - &rhs
     }
 }
 
@@ -408,13 +477,13 @@ where
     }
 }
 
-impl<T> Mul<&Self> for Matrix<T>
+impl<T> Mul<&Matrix<T>> for &Matrix<T>
 where
     T: for<'a> Mul<&'a T, Output = T> + for<'a> Add<&'a T, Output = T> + Copy,
 {
-    type Output = Result<Self>;
+    type Output = Result<Matrix<T>>;
 
-    fn mul(self, rhs: &Self) -> Self::Output {
+    fn mul(self, rhs: &Matrix<T>) -> Self::Output {
         if self.columns != rhs.rows {
             return Err(Error::NotCompatible);
         }
@@ -423,7 +492,7 @@ where
         let columns = rhs.columns;
         let interm = self.columns;
 
-        let mut matrix = Self::allocate(rows, columns)?;
+        let mut matrix = Matrix::allocate(rows, columns)?;
         for i in 0..rows {
             for j in 0..columns {
                 // Seed with the first term: `T` is not required to have a zero to start from.
@@ -438,6 +507,39 @@ where
             }
         }
         Ok(matrix)
+    }
+}
+
+impl<T> Mul<&Matrix<T>> for Matrix<T>
+where
+    T: for<'a> Mul<&'a T, Output = T> + for<'a> Add<&'a T, Output = T> + Copy,
+{
+    type Output = Result<Self>;
+
+    fn mul(self, rhs: &Matrix<T>) -> Self::Output {
+        &self * rhs
+    }
+}
+
+impl<T> Mul<Matrix<T>> for Matrix<T>
+where
+    T: for<'a> Mul<&'a T, Output = T> + for<'a> Add<&'a T, Output = T> + Copy,
+{
+    type Output = Result<Self>;
+
+    fn mul(self, rhs: Matrix<T>) -> Self::Output {
+        &self * &rhs
+    }
+}
+
+impl<T> Mul<Matrix<T>> for &Matrix<T>
+where
+    T: for<'a> Mul<&'a T, Output = T> + for<'a> Add<&'a T, Output = T> + Copy,
+{
+    type Output = Result<Matrix<T>>;
+
+    fn mul(self, rhs: Matrix<T>) -> Self::Output {
+        self * &rhs
     }
 }
 
@@ -497,21 +599,37 @@ where
     }
 }
 
+impl<T> Mul<&T> for &Matrix<T>
+where
+    T: for<'a> Mul<&'a T, Output = T> + Copy,
+{
+    type Output = Matrix<T>;
+
+    fn mul(self, rhs: &T) -> Self::Output {
+        Matrix {
+            elements: self.elements.iter().map(|elem| *elem * rhs).collect(),
+            columns: self.columns,
+            rows: self.rows,
+        }
+    }
+}
+
 impl<T> Mul<&T> for Matrix<T>
 where
     T: for<'a> Mul<&'a T, Output = T> + Copy,
 {
     type Output = Matrix<T>;
 
-    fn mul(mut self, rhs: &T) -> Self::Output {
-        for i in 0..self.rows {
-            for j in 0..self.columns {
-                *self
-                    .get_mut(i, j)
-                    .expect("the indexes move on valid values") =
-                    *self.get(i, j).expect("the indexes move on valid values") * rhs
-            }
-        }
-        self
+    fn mul(self, rhs: &T) -> Self::Output {
+        &self * rhs
+    }
+}
+
+impl<T> MulAssign<&T> for Matrix<T>
+where
+    T: for<'a> Mul<&'a T, Output = T> + Copy,
+{
+    fn mul_assign(&mut self, rhs: &T) {
+        *self = &*self * rhs;
     }
 }

@@ -258,3 +258,146 @@ fn scalar_mul_shares() {
         assert_eq!(open_entry(&scaled, k, &parties), *secret * &scalar);
     }
 }
+
+// --- Operator forms ----------------------------------------------------------------------------
+//
+// Each binary operator is implemented once, on two references, and every other form delegates to
+// it. These tests check the reference form entry by entry, then check that the other forms and
+// the compound assignment give the same vector.
+
+use proptest::prelude::*;
+use scl_rs::math::vector::Error as VectorError;
+
+/// A `Mersenne61` vector of length `len`.
+fn vector(len: usize) -> impl Strategy<Value = Vector<Mersenne61>> {
+    prop::collection::vec(common::field_element::<Mersenne61>(), len).prop_map(Vector::from)
+}
+
+/// Two `Mersenne61` vectors of the same length, from 0 to 7.
+fn vector_pair() -> impl Strategy<Value = (Vector<Mersenne61>, Vector<Mersenne61>)> {
+    (0usize..8).prop_flat_map(|len| (vector(len), vector(len)))
+}
+
+proptest! {
+    /// Checks that `&a + &b` adds entry by entry, and that `a + b`, `a + &b`, `&a + b` and
+    /// `a += &b` give the same vector.
+    #[test]
+    fn add_forms_agree((a, b) in vector_pair()) {
+        let expected = (&a + &b).unwrap();
+        for k in 0..a.len() {
+            prop_assert_eq!(expected[k], a[k] + &b[k]);
+        }
+
+        prop_assert_eq!((a.clone() + b.clone()).unwrap(), expected.clone());
+        prop_assert_eq!((a.clone() + &b).unwrap(), expected.clone());
+        prop_assert_eq!((&a + b.clone()).unwrap(), expected.clone());
+        let mut assigned = a;
+        assigned += &b;
+        prop_assert_eq!(assigned, expected);
+    }
+
+    /// Checks that `&a - &b` subtracts entry by entry, and that `a - b`, `a - &b`, `&a - b` and
+    /// `a -= &b` give the same vector.
+    #[test]
+    fn sub_forms_agree((a, b) in vector_pair()) {
+        let expected = (&a - &b).unwrap();
+        for k in 0..a.len() {
+            prop_assert_eq!(expected[k], a[k] - &b[k]);
+        }
+
+        prop_assert_eq!((a.clone() - b.clone()).unwrap(), expected.clone());
+        prop_assert_eq!((a.clone() - &b).unwrap(), expected.clone());
+        prop_assert_eq!((&a - b.clone()).unwrap(), expected.clone());
+        let mut assigned = a;
+        assigned -= &b;
+        prop_assert_eq!(assigned, expected);
+    }
+
+    /// Checks that `&a * &b` multiplies entry by entry, and that `a * b`, `a * &b`, `&a * b` and
+    /// `a *= &b` give the same vector.
+    #[test]
+    fn mul_forms_agree((a, b) in vector_pair()) {
+        let expected = (&a * &b).unwrap();
+        for k in 0..a.len() {
+            prop_assert_eq!(expected[k], a[k] * &b[k]);
+        }
+
+        prop_assert_eq!((a.clone() * b.clone()).unwrap(), expected.clone());
+        prop_assert_eq!((a.clone() * &b).unwrap(), expected.clone());
+        prop_assert_eq!((&a * b.clone()).unwrap(), expected.clone());
+        let mut assigned = a;
+        assigned *= &b;
+        prop_assert_eq!(assigned, expected);
+    }
+
+    /// Checks that `&a * &c` multiplies every entry by the scalar `c`, and that `a * &c` and
+    /// `a *= &c` give the same vector.
+    #[test]
+    fn scalar_mul_forms_agree(
+        a in (0usize..8).prop_flat_map(vector),
+        c in common::field_element::<Mersenne61>(),
+    ) {
+        let expected = &a * &c;
+        for k in 0..a.len() {
+            prop_assert_eq!(expected[k], a[k] * &c);
+        }
+
+        prop_assert_eq!(a.clone() * &c, expected.clone());
+        let mut assigned = a;
+        assigned *= &c;
+        prop_assert_eq!(assigned, expected);
+    }
+}
+
+/// Checks that all four forms of `+`, `-` and element-wise `*` return `IncompatibleDimension` for
+/// vectors of lengths 2 and 3.
+#[test]
+fn every_form_rejects_different_lengths() {
+    let a: Vector<Mersenne61> = Vector::zero(2);
+    let b: Vector<Mersenne61> = Vector::zero(3);
+    let results = [
+        &a + &b,
+        a.clone() + &b,
+        a.clone() + b.clone(),
+        &a + b.clone(),
+        &a - &b,
+        a.clone() - &b,
+        a.clone() - b.clone(),
+        &a - b.clone(),
+        &a * &b,
+        a.clone() * &b,
+        a.clone() * b.clone(),
+        &a * b.clone(),
+    ];
+    for result in results {
+        assert!(matches!(
+            result,
+            Err(VectorError::IncompatibleDimension(2, 3))
+        ));
+    }
+}
+
+/// Checks that `+=` panics on vectors of different lengths, since it cannot return an error.
+#[test]
+#[should_panic(expected = "`+=` needs vectors of the same length")]
+fn add_assign_panics_on_different_lengths() {
+    let mut a: Vector<Mersenne61> = Vector::zero(2);
+    a += &Vector::zero(3);
+}
+
+/// Checks that `-=` panics on vectors of different lengths, since it cannot return an error.
+#[test]
+#[should_panic(expected = "`-=` needs vectors of the same length")]
+fn sub_assign_panics_on_different_lengths() {
+    let mut a: Vector<Mersenne61> = Vector::zero(2);
+    a -= &Vector::zero(3);
+}
+
+/// Checks that element-wise `*=` panics on vectors of different lengths, since it cannot return an
+/// error.
+#[test]
+#[should_panic(expected = "`*=` needs vectors of the same length")]
+fn mul_assign_panics_on_different_lengths() {
+    let mut a: Vector<Mersenne61> = Vector::zero(2);
+    a *= &Vector::zero(3);
+}

@@ -3,7 +3,7 @@ use crate::{abbreviate::Abbreviate, ss::LinearShare};
 use super::ring::Ring;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
-use std::ops::{Add, Index, IndexMut, Mul, Neg, Sub};
+use std::ops::{Add, AddAssign, Index, IndexMut, Mul, MulAssign, Neg, Sub, SubAssign};
 
 /// Errors that may occur during vector manipulation.
 #[derive(thiserror::Error, Debug)]
@@ -219,24 +219,6 @@ where
     }
 }
 
-impl<T> Add<&Vector<T>> for Vector<T>
-where
-    T: for<'a> Add<&'a T, Output = T>,
-{
-    type Output = Result<Self>;
-
-    fn add(self, other: &Vector<T>) -> Self::Output {
-        if self.len() != other.len() {
-            return Err(Error::IncompatibleDimension(self.len(), other.len()));
-        }
-        let mut output = Vec::with_capacity(other.0.len());
-        for (self_elem, other_elem) in self.0.into_iter().zip(other.0.iter()) {
-            output.push(self_elem + other_elem);
-        }
-        Ok(Self(output))
-    }
-}
-
 impl<T> Add<&Vector<T>> for &Vector<T>
 where
     T: for<'a> Add<&'a T, Output = T> + Clone,
@@ -255,21 +237,48 @@ where
     }
 }
 
-impl<T> Sub<&Vector<T>> for Vector<T>
+impl<T> Add<&Vector<T>> for Vector<T>
 where
-    T: for<'a> Sub<&'a T, Output = T>,
+    T: for<'a> Add<&'a T, Output = T> + Clone,
 {
     type Output = Result<Self>;
 
-    fn sub(self, other: &Vector<T>) -> Self::Output {
-        if self.len() != other.len() {
-            return Err(Error::IncompatibleDimension(self.len(), other.len()));
-        }
-        let mut output = Vec::with_capacity(other.0.len());
-        for (self_elem, other_elem) in self.0.into_iter().zip(other.0.iter()) {
-            output.push(self_elem - other_elem);
-        }
-        Ok(Self(output))
+    fn add(self, other: &Vector<T>) -> Self::Output {
+        &self + other
+    }
+}
+
+impl<T> Add<Vector<T>> for Vector<T>
+where
+    T: for<'a> Add<&'a T, Output = T> + Clone,
+{
+    type Output = Result<Self>;
+
+    fn add(self, other: Vector<T>) -> Self::Output {
+        &self + &other
+    }
+}
+
+impl<T> Add<Vector<T>> for &Vector<T>
+where
+    T: for<'a> Add<&'a T, Output = T> + Clone,
+{
+    type Output = Result<Vector<T>>;
+
+    fn add(self, other: Vector<T>) -> Self::Output {
+        self + &other
+    }
+}
+
+impl<T> AddAssign<&Vector<T>> for Vector<T>
+where
+    T: for<'a> Add<&'a T, Output = T> + Clone,
+{
+    /// # Panics
+    ///
+    /// Panics if the vectors have different lengths: unlike `+`, `+=` cannot return an error.
+    fn add_assign(&mut self, other: &Vector<T>) {
+        *self = (&*self + other).expect("`+=` needs vectors of the same length");
     }
 }
 
@@ -291,21 +300,48 @@ where
     }
 }
 
-impl<T> Mul<&Vector<T>> for Vector<T>
+impl<T> Sub<&Vector<T>> for Vector<T>
 where
-    T: for<'a> Mul<&'a T, Output = T>,
+    T: for<'a> Sub<&'a T, Output = T> + Clone,
 {
     type Output = Result<Self>;
 
-    fn mul(self, other: &Vector<T>) -> Self::Output {
-        if self.len() != other.len() {
-            return Err(Error::IncompatibleDimension(self.len(), other.len()));
-        }
-        let mut output = Vec::with_capacity(other.0.len());
-        for (self_elem, other_elem) in self.0.into_iter().zip(other.0.iter()) {
-            output.push(self_elem * other_elem);
-        }
-        Ok(Self(output))
+    fn sub(self, other: &Vector<T>) -> Self::Output {
+        &self - other
+    }
+}
+
+impl<T> Sub<Vector<T>> for Vector<T>
+where
+    T: for<'a> Sub<&'a T, Output = T> + Clone,
+{
+    type Output = Result<Self>;
+
+    fn sub(self, other: Vector<T>) -> Self::Output {
+        &self - &other
+    }
+}
+
+impl<T> Sub<Vector<T>> for &Vector<T>
+where
+    T: for<'a> Sub<&'a T, Output = T> + Clone,
+{
+    type Output = Result<Vector<T>>;
+
+    fn sub(self, other: Vector<T>) -> Self::Output {
+        self - &other
+    }
+}
+
+impl<T> SubAssign<&Vector<T>> for Vector<T>
+where
+    T: for<'a> Sub<&'a T, Output = T> + Clone,
+{
+    /// # Panics
+    ///
+    /// Panics if the vectors have different lengths: unlike `-`, `-=` cannot return an error.
+    fn sub_assign(&mut self, other: &Vector<T>) {
+        *self = (&*self - other).expect("`-=` needs vectors of the same length");
     }
 }
 
@@ -326,15 +362,49 @@ where
         Ok(Vector(output))
     }
 }
-impl<T> Mul<&T> for Vector<T>
-where
-    T: for<'a> Mul<&'a T, Output = T>,
-{
-    type Output = Self;
 
-    /// Scales every entry by `rhs`.
-    fn mul(self, rhs: &T) -> Self::Output {
-        Self(self.0.into_iter().map(|elem| elem * rhs).collect())
+impl<T> Mul<&Vector<T>> for Vector<T>
+where
+    T: for<'a> Mul<&'a T, Output = T> + Clone,
+{
+    type Output = Result<Self>;
+
+    fn mul(self, other: &Vector<T>) -> Self::Output {
+        &self * other
+    }
+}
+
+impl<T> Mul<Vector<T>> for Vector<T>
+where
+    T: for<'a> Mul<&'a T, Output = T> + Clone,
+{
+    type Output = Result<Self>;
+
+    fn mul(self, other: Vector<T>) -> Self::Output {
+        &self * &other
+    }
+}
+
+impl<T> Mul<Vector<T>> for &Vector<T>
+where
+    T: for<'a> Mul<&'a T, Output = T> + Clone,
+{
+    type Output = Result<Vector<T>>;
+
+    fn mul(self, other: Vector<T>) -> Self::Output {
+        self * &other
+    }
+}
+
+impl<T> MulAssign<&Vector<T>> for Vector<T>
+where
+    T: for<'a> Mul<&'a T, Output = T> + Clone,
+{
+    /// # Panics
+    ///
+    /// Panics if the vectors have different lengths: unlike `*`, `*=` cannot return an error.
+    fn mul_assign(&mut self, other: &Vector<T>) {
+        *self = (&*self * other).expect("`*=` needs vectors of the same length");
     }
 }
 
@@ -347,5 +417,27 @@ where
     /// Scales every entry by `rhs`.
     fn mul(self, rhs: &T) -> Self::Output {
         Vector(self.0.iter().map(|elem| elem.clone() * rhs).collect())
+    }
+}
+
+impl<T> Mul<&T> for Vector<T>
+where
+    T: for<'a> Mul<&'a T, Output = T> + Clone,
+{
+    type Output = Self;
+
+    /// Scales every entry by `rhs`.
+    fn mul(self, rhs: &T) -> Self::Output {
+        &self * rhs
+    }
+}
+
+impl<T> MulAssign<&T> for Vector<T>
+where
+    T: for<'a> Mul<&'a T, Output = T> + Clone,
+{
+    /// Scales every entry by `rhs`.
+    fn mul_assign(&mut self, rhs: &T) {
+        *self = &*self * rhs;
     }
 }

@@ -551,7 +551,9 @@ impl Switchboard {
 /// [`ChannelConfig::transmission`](crate::net::simulation::channel::ChannelConfig::transmission).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct TransmissionTime {
+    /// Time the link is busy pushing the message out.
     serialization: Duration,
+    /// One-way latency the message pays after it is out.
     propagation: Duration,
 }
 

@@ -724,7 +724,92 @@ Prerequisites for most higher protocols; all build directly on Tier 1.
       deterministically on the simulator, mapped to `tokio::time::timeout` on `TcpNetwork`. See
       the §11.1 item for details.
 
-### 11.5 Explicitly out of scope (for now)
+### 11.5 DN07 — the rest of the paper
+
+`protocol::passive_shamir` (0.11.0, §11.1) implements DN07 §3.1–§3.3 and the multiplication step of
+§3.4: `Random` and `Double-Random` (Fig. 2), the king `Open` (Fig. 3), `Triples` (Fig. 4) and Beaver
+multiplication (Fig. 6). The paper's Fig. 1 claims three results, and that covers the first:
+passive security for `t < n/2` at `O(Cn)k`. The items below are the rest — the passive circuit
+layer, and the two actively secure protocols. Section and figure numbers refer to the CRYPTO 2007
+version (LNCS 4622, pp. 572–590). All three are new protocols, so _non-breaking_.
+
+- [ ] **The passive circuit layer (§3.4, Figs. 5–6).** A circuit is a list of gates — input (owned
+      by one party), random input, affine, multiplication, output — and two protocols evaluate it:
+  - `Preprocess(Circ)` (Fig. 5), all gates in parallel: one `Random` sharing per random gate; one
+    per input gate, opened to the gate's owner only (as `PassiveOpenToParty` does); and one triple
+    per multiplication gate.
+  - `Eval(Circ)` (Fig. 6) proceeds in rounds, computing every ready gate at once and putting all of
+    a round's openings in one batched `Open`. An input gate is a masked send: its owner sends
+    `δ = x + r` to every party, and the parties set `[x] = δ − [r]`. An output gate is ready only
+    once every input and random gate is computed (footnote 2); private outputs are left to masking
+    (footnote 1).
+  - The paper puts all dealing in preprocessing, before any input is used, even in the passive
+    protocol (§3, opening paragraph), because the robust protocols depend on it: their dispute
+    detection broadcasts the preprocessing messages, which is safe only because no input has
+    entered them yet (Fig. 10, footnote a). So the passive input gate should already be the masked
+    one, not a `PassiveDealShr` dealing as in `examples/secure_covariance.rs` today.
+  - Communication `O(nCk + n²k)`, preprocessing included (end of §3.4).
+- [ ] **Robust, `t < n/3` (§5, built on §4).** The paper's active result: unconditional security
+      against an active, adaptive adversary at `O(nCk + (D+1)n²k) + poly(nκ)` (end of §5), with
+      `D` the multiplicative depth. §5 is a sketch on top of the `t < n/4` protocols of §4 —
+      `Share`, `Double-Random` and the evaluation phase run as for `t < n/4` — so the §4 pieces are
+      prerequisites, even though `t < n/4` is not a target of its own:
+  - **Extension field `G`** (§2): the smallest extension of the ground field `F` with `|G| ≥ 2^κ`,
+    over which `Flip` and the `Share` check work. The crate has none today: `src/math/field` holds
+    only `Fp` and its aliases.
+  - **`Flip`** (§4.2): a random element of `G` — every party deals a VSS of a random value, and the
+    reconstructed values are summed. Any VSS will do, e.g. BGW's; the crate's `ss::feldman` is only
+    computationally hiding, so using it gives up the unconditional claim.
+  - **Dispute control** (§4.3, from [BH06]): the agreed sets `Disputes` (pairs of parties, at least
+    one of each pair corrupt) and `Corrupt`; a party moves to `Corrupt` once it has more than `t`
+    disputes, and a dealer gives every party it disputes a zero share.
+  - **`Share(P_i, Disputes)`** (§4.4, Fig. 7): deal, then check consistency by broadcasting the
+    random combination `[r] + Σ xˡ[y_l]` over `G`, with `x` from `Flip`. A mismatch adds disputes
+    and the dealing reruns, with at most `t` failed attempts. Plus the inter-consistent variant,
+    which also checks that a `t`-sharing and a `2t`-sharing hold the same value; `Double-Random`
+    needs it.
+  - **Robust `Double-Random`** (§4.5): the passive protocol over the checked dealing.
+  - **`Open` with Berlekamp–Welch, and `OpenRobust`** (§4.6, Figs. 8–9): the king decodes with
+    Berlekamp–Welch. Against a lying king, `ℓ = n − (2t + 1)` sharings are expanded to `n` with
+    `Van(n,ℓ)`, every party opens one of them as king, and Berlekamp–Welch corrects the up to `t`
+    wrong openings. This is the Reed–Solomon follow-on of the §11.1 error-detecting reconstruction
+    item.
+  - **Broadcast**: §2 assumes an authenticated broadcast channel. `Share` broadcasts shares, and
+    input owners broadcast `δ`, so that an owner cannot send different values to different parties
+    (§4.7). Needs the §11.2 broadcast item.
+  - **`Detect-Dispute`** (§5, Fig. 10), the one step new to `t < n/3`. Opening a degree-`2t`
+    sharing in `Triples` has only `2t + 1` honest shares, too few for Berlekamp–Welch, so a king
+    that sees inconsistent shares triggers a broadcast of everything sent and received in `Random`
+    and `Double-Random`, which yields a new dispute or a corrupt party. At most `O(t²)` disputes
+    occur, so the cost does not grow with the circuit.
+  - **Silent parties.** §4–§5 do not discuss a party that sends nothing. In the crate, one is
+    detected with the 0.8.2/0.9.0 timeout receives (§11.1) and has to be treated as having sent a
+    wrong value.
+  - **Threat model.** These are the crate's first actively secure MPC protocols. The §11 scope
+    statement is honest-but-curious, §11.6 lists malicious security as out of scope, and
+    `SECURITY.md` states no adversary model; D-B's "decide the threat model you claim" needs an
+    answer per protocol.
+- [ ] **Active, `t < n/2`, everlasting security (§6).** Secure against an adversary that is
+      computationally bounded during the run and unbounded afterwards, at `O(Cn)k + poly(nκ)`
+      (Fig. 1). The paper gives only a sketch, and assumes `n = 2t + 1` for simplicity:
+  - **Transferable sharings** `[[x]] = (C, [x], [r])`: a Pedersen commitment `C = commit(x; r)`
+    known to every party, with `r` shared as well, in a group of prime order `q`, the sharing being
+    over `GF(q)`. On secp256k1 that is `Secp256k1ScalarField`. Needs the §11.3 Pedersen commitment
+    item. Consistency checks and Vandermonde extraction are those of §4.4–§4.5, so this item also
+    builds on the robust one above.
+  - **Triples** are made in `n` sequential phases. Each is checked by sacrificing a second triple
+    that shares `[[a]]`: the two are combined with a flipped `X`, and the combination must open to
+    zero.
+  - **Reconstruction** goes through a king, who sends `(x, r)`; every party checks it against `C`.
+    A party that receives no valid opening sends a signed dispute against the king, and a king with
+    more than `t` disputes is replaced; each king handles `O(|Circ|/n)` gates. Needs a signature
+    scheme, which the crate does not have.
+  - **`Find-Corrupt-Share`**, run when the king receives inconsistent shares, is "rather involved"
+    and deferred to the paper's full version, so this item needs that version first. The vault has
+    only the CRYPTO version (`Papers/DamNie07 - Scalable and Unconditionally Secure Multiparty
+    Computation.pdf`).
+
+### 11.6 Explicitly out of scope (for now)
 
 Called out so the boundary stays honest — each is a large workstream that would pull the crate well
 past its current honest-but-curious prototyping posture, and none should be started without a
@@ -737,9 +822,10 @@ deliberate decision:
 - **Malicious / dishonest-majority security** (MACs à la SPDZ, zero-knowledge proofs of correct
   behavior, verifiable secret sharing beyond Feldman). The error-detecting reconstruction (Tier 1)
   and commitments (Tier 3) are honest steps in this direction, but full malicious security is its own
-  multi-release program and a change of threat model (D-B).
+  multi-release program and a change of threat model (D-B). The exception is DN07's honest-majority
+  active security, now planned in §11.5; it brings the same change of threat model.
 
-### 11.6 Dependency summary
+### 11.7 Dependency summary
 
 ```
 Tier 1  LinearShare  ──►  passive deal/open  ──►  [0.8.0 slice]
@@ -754,6 +840,9 @@ Tier 2  rand_shared/bit ─► coin-toss     linear algebra (Tier 3)
 Tier 2  broadcast (recv_any) ─────────────► needs §14 timeout ✅ [0.9.0]
 Tier 3  commitments ─► coin-toss ; bit-decomp ─► comparison (needs rand_bit)
 Tier 4  replicated / packed SS ─► reuse Shared trait ; F_p ─► general modulus ✅
+DN07    circuit layer (§3.4) ─► robust t < n/3 (§4–§5) ─► t < n/2 everlasting (§6)
+        robust t < n/3 needs: extension field G, broadcast (Tier 2), Berlekamp–Welch open (Tier 1)
+        t < n/2 needs: Pedersen commitments (Tier 3), a signature scheme
 ```
 
 ---
@@ -792,7 +881,7 @@ stable, patch-mostly `0.x` is the intended terminal state (§2).
 | **0.15.0**      | _Concurrent composition_ ✅ **RELEASED 2026-11-12** | Concurrent composition (§7 entry above): `SessionId` and sessions on both backends, `ForkNetwork` / `ForkEnvironment`, the `Join` / `JoinAll` / `BoxedProtocol` combinators, session-aware traces and bandwidth trees, and link occupancy on by default. Breaking: `Event` gains `session`; the `TcpNetwork` wire format and `create` signature change (a required root tag); `GeneralEnv` is renamed `GeneralEnvironment`; MSRV 1.88; simulated timings change where one link carries several messages at once. So a minor bump per §2. See `CHANGELOG.md` `[0.15.0]`. |
 | **0.16.0**      | _Per-protocol error types_ ✅ **RELEASED 2026-11-17** | `Protocol` gains an associated `Error` type (bounded by `std::error::Error + Send + Sync + 'static`), and the crate-wide `protocol::Error` is removed. The secret-sharing protocols of `protocol::share` and `protocol::passive_shamir` fail with `protocol::share::Error<T>`, whose `Share` variant holds a structured `ShareError<T>` instead of a boxed, type-erased one; `SchnorrPok` fails with `protocol::zk::Error`. `ProtocolExt::err_into` adapts a protocol's error so that protocols with different errors run in one `Join` or boxed `JoinAll`; `BoxedProtocol` gains an error type parameter. Also fixed: matrix/vector errors that could not occur were boxed as share errors, and are now `expect`s. Breaking, so a minor bump per §2. See `CHANGELOG.md` `[0.16.0]`. |
 | **0.x**         | _Tier 1 remainder — "real MPC"_                    | The rest of §11 Tier 1: `open_many` (batched opening), error-detecting Shamir reconstruction, trusted-dealer **Beaver-triple `mul`** with a worked `examples/` circuit, and the active deal/open variants built on the 0.8.2/0.9.0 timeout receives. Turns the crate into "real MPC." |
-| **0.x**         | _MPC protocol library (Tiers 2–4)_                 | The rest of §11 as it is scoped in: shared randomness / PRSS / coin-tossing, `recv_any`-based broadcast, shared linear algebra, commitments, comparison/bit-decomposition, and additional sharing schemes (replicated, packed). Sequenced by the §11.6 dependency graph. |
+| **0.x**         | _MPC protocol library (Tiers 2–4)_                 | The rest of §11 as it is scoped in: shared randomness / PRSS / coin-tossing, `recv_any`-based broadcast, shared linear algebra, commitments, comparison/bit-decomposition, and additional sharing schemes (replicated, packed). Sequenced by the §11.7 dependency graph. |
 | **0.x**         | _Hardening & completeness_                         | Remaining §6 (constant-time review — deferred; threat-model doc) and chosen §10 features. _(The real-TLS deployment example landed in `real_tls_send_recv.rs`; `CONTRIBUTING.md` is deferred until there are outside contributors.)_                          |
 | **0.x (stable)** | _API settled — steady state_                      | The §5 work has baked, public enums are `#[non_exhaustive]`, docs/examples are complete, and breaks are rare and deliberate. This is the intended steady state; `1.0` stays optional and unplanned (§2).                                                     |
 
@@ -868,4 +957,4 @@ The bar for considering the `0.x` API "settled" — the steady state of §12, no
   randomness/broadcast, linear algebra/comparison/commitments, and additional sharing schemes),
   with a proposed `0.8.0` Tier-1 slice (`LinearShare` + passive deal/open) in the §12 release
   sequence. OT/OLE, garbled circuits, and malicious-security extensions are the parts still
-  deferred (see §11.5).
+  deferred (see §11.6), apart from DN07's honest-majority active security (§11.5).

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 99de422a2094563a5a58c839ca9da3c7b4bc99e1e0e5968c23e64d631b93b34a # shrinks to p = Polynomial([Fp(0x13F955076A9AF49B), Fp(0x13F955076A9AF49B)]), q = Polynomial([Fp(0x0000000000000000), Fp(0x13F955076A9AF49B)])
